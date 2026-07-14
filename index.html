@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>컨테이너 로딩 플래너 (CLP)</title>
+<style>
+  :root {
+    --border: #d8dee6;
+    --bg: #f7f8fa;
+    --card: #ffffff;
+    --text: #222;
+    --muted: #6b7280;
+    --accent: #2563eb;
+    --danger: #dc2626;
+    --ok: #16a34a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 24px;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+  }
+  .card h2 { font-size: 15px; margin: 0 0 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .field label { color: var(--muted); }
+  input, select {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 13px;
+    width: 100px;
+  }
+  select { width: 160px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; }
+  td input { width: 100%; min-width: 60px; }
+  .btn {
+    border: none;
+    border-radius: 6px;
+    padding: 7px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    background: var(--accent);
+    color: #fff;
+  }
+  .btn.secondary { background: #e5e7eb; color: #222; }
+  .btn.danger { background: transparent; color: var(--danger); padding: 4px 8px; }
+  .btn.main { padding: 10px 20px; font-size: 14px; }
+  .actions { display: flex; gap: 8px; margin-top: 10px; }
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .stat {
+    flex: 1;
+    min-width: 140px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .stat .label { font-size: 12px; color: var(--muted); }
+  .stat .value { font-size: 18px; font-weight: 600; margin-top: 2px; }
+  .stat .value.warn { color: var(--danger); }
+  .diagram-wrap { overflow-x: auto; }
+  svg { display: block; background: #fafafa; border: 1px solid var(--border); border-radius: 6px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 12px; }
+  .legend .item { display: flex; align-items: center; gap: 5px; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .unplaced { color: var(--danger); font-size: 13px; margin-top: 10px; }
+</style>
+</head>
+<body>
+
+<h1>컨테이너 로딩 플래너 (CLP)</h1>
+<div class="sub">컨테이너 규격과 화물 목록을 입력하면 평면(상면) 적재 계획을 계산합니다.</div>
+
+<div class="card">
+  <h2>1. 컨테이너 설정</h2>
+  <div class="row">
+    <div class="field">
+      <label>규격</label>
+      <select id="preset" onchange="applyPreset()">
+        <option value="20ft">20ft Dry (590×235×239cm)</option>
+        <option value="40ft">40ft Dry (1203×235×239cm)</option>
+        <option value="40hc" selected>40ft High Cube (1203×235×270cm)</option>
+        <option value="custom">직접 입력</option>
+      </select>
+    </div>
+    <div class="field"><label>길이 L (cm)</label><input id="cL" type="number" value="1203"></div>
+    <div class="field"><label>너비 W (cm)</label><input id="cW" type="number" value="235"></div>
+    <div class="field"><label>높이 H (cm)</label><input id="cH" type="number" value="270"></div>
+    <div class="field"><label>최대 적재중량 (kg)</label><input id="cMax" type="number" value="28560"></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>2. 화물 목록</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>품명</th><th>길이(cm)</th><th>너비(cm)</th><th>높이(cm)</th><th>수량</th><th>단중(kg)</th><th></th>
+      </tr>
+    </thead>
+    <tbody id="itemBody"></tbody>
+  </table>
+  <div class="actions">
+    <button class="btn secondary" onclick="addRow()">+ 화물 추가</button>
+    <button class="btn secondary" onclick="loadSample()">예시 데이터</button>
+  </div>
+</div>
+
+<div class="actions">
+  <button class="btn main" onclick="generatePlan()">적재 계획 생성</button>
+</div>
+
+<div class="card" id="resultCard" style="display:none;">
+  <h2>3. 결과</h2>
+  <div class="stats" id="stats"></div>
+  <div class="diagram-wrap" id="diagram"></div>
+  <div class="legend" id="legend"></div>
+  <div class="note">※ 상면(길이×너비) 기준 2D 평면 배치 계획이며, 실제 다단 적재(높이 방향)는 반영하지 않습니다.</div>
+  <div class="unplaced" id="unplaced"></div>
+</div>
+
+<script>
+const PRESETS = {
+  "20ft": { l: 590, w: 235, h: 239, max: 28180 },
+  "40ft": { l: 1203, w: 235, h: 239, max: 26580 },
+  "40hc": { l: 1203, w: 235, h: 270, max: 28560 },
+};
+
+function applyPreset() {
+  const p = document.getElementById('preset').value;
+  if (p === 'custom') return;
+  const preset = PRESETS[p];
+  document.getElementById('cL').value = preset.l;
+  document.getElementById('cW').value = preset.w;
+  document.getElementById('cH').value = preset.h;
+  document.getElementById('cMax').value = preset.max;
+}
+
+function addRow(vals) {
+  vals = vals || { name: '', l: '', w: '', h: '', qty: 1, weight: '' };
+  const tbody = document.getElementById('itemBody');
+  const tr = document.createElement('tr');
+  tr.innerHTML = `
+    <td><input type="text" value="${vals.name}" placeholder="품명"></td>
+    <td><input type="number" value="${vals.l}"></td>
+    <td><input type="number" value="${vals.w}"></td>
+    <td><input type="number" value="${vals.h}"></td>
+    <td><input type="number" value="${vals.qty}" min="1"></td>
+    <td><input type="number" value="${vals.weight}"></td>
+    <td><button class="btn danger" onclick="this.closest('tr').remove()">삭제</button></td>
+  `;
+  tbody.appendChild(tr);
+}
+
+function loadSample() {
+  document.getElementById('itemBody').innerHTML = '';
+  addRow({ name: '박스A', l: 120, w: 100, h: 100, qty: 20, weight: 250 });
+  addRow({ name: '박스B', l: 80, w: 60, h: 120, qty: 15, weight: 90 });
+  addRow({ name: '팔레트C', l: 110, w: 110, h: 150, qty: 10, weight: 400 });
+}
+
+function colorForIndex(i) {
+  return `hsl(${(i * 63) % 360} 65% 55%)`;
+}
+
+// 2D shelf packing (FFDH with rotation)
+function packItems(containerL, containerW, units) {
+  const sorted = units.slice().sort((a, b) => Math.max(b.l, b.w) - Math.max(a.l, a.w));
+  const shelves = [];
+  const placed = [];
+  const unplaced = [];
+
+  for (const it of sorted) {
+    let done = false;
+    for (const shelf of shelves) {
+      if (shelf.usedX + it.l <= containerL && it.w <= shelf.depth) {
+        placed.push({ ...it, x: shelf.usedX, y: shelf.y, w: it.l, h: it.w });
+        shelf.usedX += it.l;
+        done = true;
+        break;
+      }
+      if (shelf.usedX + it.w <= containerL && it.l <= shelf.depth) {
+        placed.push({ ...it, x: shelf.usedX, y: shelf.y, w: it.w, h: it.l });
+        shelf.usedX += it.w;
+        done = true;
+        break;
+      }
+    }
+    if (done) continue;
+
+    const usedDepth = shelves.reduce((s, sh) => s + sh.depth, 0);
+    const remainingW = containerW - usedDepth;
+    const orientA = { w: it.l, d: it.w };
+    const orientB = { w: it.w, d: it.l };
+    let chosen = null;
+    if (orientA.w <= containerL && orientA.d <= remainingW) chosen = orientA;
+    else if (orientB.w <= containerL && orientB.d <= remainingW) chosen = orientB;
+
+    if (chosen) {
+      const shelf = { y: usedDepth, depth: chosen.d, usedX: chosen.w };
+      shelves.push(shelf);
+      placed.push({ ...it, x: 0, y: shelf.y, w: chosen.w, h: chosen.d });
+    } else {
+      unplaced.push(it);
+    }
+  }
+  return { placed, unplaced };
+}
+
+function generatePlan() {
+  const containerL = Number(document.getElementById('cL').value);
+  const containerW = Number(document.getElementById('cW').value);
+  const containerH = Number(document.getElementById('cH').value);
+  const maxWeight = Number(document.getElementById('cMax').value);
+
+  const rows = [...document.querySelectorAll('#itemBody tr')];
+  const groups = [];
+  rows.forEach((tr, idx) => {
+    const inputs = tr.querySelectorAll('input');
+    const [name, l, w, h, qty, weight] = [...inputs].map(i => i.value);
+    if (!l || !w || !qty) return;
+    groups.push({
+      name: name || `화물${idx + 1}`,
+      l: Number(l), w: Number(w), h: Number(h) || 0,
+      qty: Number(qty), weight: Number(weight) || 0,
+      color: colorForIndex(idx),
+    });
+  });
+
+  if (groups.length === 0) {
+    alert('화물을 하나 이상 입력해 주세요.');
+    return;
+  }
+
+  const units = [];
+  let heightExceeded = [];
+  groups.forEach(g => {
+    for (let i = 0; i < g.qty; i++) {
+      if (g.h > containerH) {
+        heightExceeded.push(g);
+      } else {
+        units.push({ name: g.name, l: g.l, w: g.w, weight: g.weight, color: g.color });
+      }
+    }
+  });
+
+  const { placed, unplaced } = packItems(containerL, containerW, units);
+
+  const totalWeight = groups.reduce((s, g) => s + g.qty * g.weight, 0);
+  const placedWeight = placed.reduce((s, p) => s + p.weight, 0);
+  const containerArea = containerL * containerW;
+  const placedArea = placed.reduce((s, p) => s + p.w * p.h, 0);
+  const areaUtil = ((placedArea / containerArea) * 100).toFixed(1);
+  const weightUtil = ((placedWeight / maxWeight) * 100).toFixed(1);
+  const totalQty = groups.reduce((s, g) => s + g.qty, 0);
+
+  document.getElementById('resultCard').style.display = 'block';
+
+  document.getElementById('stats').innerHTML = `
+    <div class="stat"><div class="label">바닥 면적 활용률</div><div class="value">${areaUtil}%</div></div>
+    <div class="stat"><div class="label">중량 활용률</div><div class="value ${placedWeight > maxWeight ? 'warn' : ''}">${weightUtil}% (${placedWeight.toLocaleString()} / ${maxWeight.toLocaleString()} kg)</div></div>
+    <div class="stat"><div class="label">적재 개수</div><div class="value ${(placed.length + heightExceeded.length) < totalQty ? 'warn' : ''}">${placed.length} / ${totalQty}</div></div>
+  `;
+
+  const scale = 700 / containerL;
+  const svgW = containerL * scale;
+  const svgH = containerW * scale;
+  let rects = placed.map(p => `
+    <rect x="${p.x * scale}" y="${p.y * scale}" width="${p.w * scale}" height="${p.h * scale}"
+      fill="${p.color}" stroke="#fff" stroke-width="1" opacity="0.85">
+      <title>${p.name}</title>
+    </rect>
+  `).join('');
+
+  document.getElementById('diagram').innerHTML = `
+    <svg width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}">
+      <rect x="0" y="0" width="${svgW}" height="${svgH}" fill="none" stroke="#333" stroke-width="2"/>
+      ${rects}
+    </svg>
+  `;
+
+  const legendMap = {};
+  groups.forEach(g => { legendMap[g.name] = g.color; });
+  document.getElementById('legend').innerHTML = Object.entries(legendMap).map(([name, color]) => `
+    <div class="item"><span class="swatch" style="background:${color}"></span>${name}</div>
+  `).join('');
+
+  const unplacedNames = {};
+  unplaced.forEach(u => { unplacedNames[u.name] = (unplacedNames[u.name] || 0) + 1; });
+  heightExceeded.forEach(g => {
+    unplacedNames[g.name + ' (높이 초과)'] = (unplacedNames[g.name + ' (높이 초과)'] || 0) + 1;
+  });
+  const unplacedList = Object.entries(unplacedNames);
+  document.getElementById('unplaced').innerHTML = unplacedList.length
+    ? '미적재 화물: ' + unplacedList.map(([n, c]) => `${n} ${c}개`).join(', ')
+    : '';
+}
+
+// init
+addRow({ name: '', l: '', w: '', h: '', qty: 1, weight: '' });
+</script>
+
+</body>
+</html>
